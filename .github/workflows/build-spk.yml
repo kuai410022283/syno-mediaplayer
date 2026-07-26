@@ -61,10 +61,29 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           GO_ARCH="${{ matrix.go_arch }}"
           FILENAME="mediaplayer-linux-${GO_ARCH}.tar.gz"
-          DOWNLOAD_URL="https://github.com/${MEDIAPLAYER_REPO}/releases/download/${VERSION}/${FILENAME}"
+          ORIGIN_URL="https://github.com/${MEDIAPLAYER_REPO}/releases/download/${VERSION}/${FILENAME}"
+          PROXY_URL="https://ghproxy.net/${ORIGIN_URL}"
 
-          echo "Downloading: ${DOWNLOAD_URL}"
-          curl -fSL -o "${FILENAME}" "${DOWNLOAD_URL}"
+          # 先尝试直接下载，失败后用 ghproxy 代理重试
+          download_with_retry() {
+            local url="$1"
+            local label="$2"
+            echo "Downloading ($label): ${url}"
+            for i in 1 2 3 4 5; do
+              echo "=== Attempt $i ==="
+              if curl -fSL --retry 2 --retry-delay 5 -o "${FILENAME}" "${url}"; then
+                echo "Download succeeded ($label)"
+                return 0
+              fi
+              echo "Attempt $i failed, waiting 10s before retry..."
+              sleep 10
+            done
+            return 1
+          }
+
+          download_with_retry "${ORIGIN_URL}" "direct" || \
+            download_with_retry "${PROXY_URL}" "ghproxy" || \
+            { echo "ERROR: All download attempts failed"; exit 1; }
 
           mkdir -p src
           tar xzf "${FILENAME}" -C src --strip-components=1
