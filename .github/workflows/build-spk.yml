@@ -35,10 +35,10 @@ jobs:
           - spk_arch: x86_64
             go_arch: amd64
             arch_family: x86_64
-          - spk_arch: aarch64
+          - spk_arch: armv8
             go_arch: arm64
             arch_family: aarch64
-          - spk_arch: armv7l
+          - spk_arch: armv7
             go_arch: arm-armv7l
             arch_family: armv7l
 
