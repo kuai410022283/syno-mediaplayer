@@ -8,7 +8,7 @@
                 "subitems": [
                     {
                         "key": "pkgwizard_data_dir",
-                        "desc": "指定存储路径",
+                        "desc": "指定存储路径（需要手动配置读写权限）",
                         "defaultValue": "/volume1/web_packages/MediaPlayer",
                         "validator": {
                             "allowBlank": false
