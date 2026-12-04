@@ -34,12 +34,31 @@ jobs:
       - name: Check latest upstream release
         id: check
         run: |
-          # Get latest release from upstream repo
-          LATEST=$(curl -s "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest" | \
-            python3 -c "import sys,json; print(json.load(sys.stdin).get('tag_name',''))")
+          # Get latest release from upstream repo.
+          # 认证请求 + 退避重试：匿名调用在共享 runner IP 上会触发 60 次/小时的限流。
+          API="https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest"
+          LATEST=""
+          for i in 1 2 3 4 5; do
+            BODY=$(curl -s -w '\n%{http_code}' \
+              -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "${API}" || true)
+            CODE=$(printf '%s' "${BODY}" | tail -n1)
+            JSON=$(printf '%s' "${BODY}" | sed '$d')
+            if [ "${CODE}" = "200" ]; then
+              LATEST=$(printf '%s' "${JSON}" | \
+                python3 -c "import sys,json; print(json.load(sys.stdin).get('tag_name',''))" 2>/dev/null || true)
+              if [ -n "${LATEST}" ]; then
+                break
+              fi
+            fi
+            echo "Upstream API returned HTTP ${CODE:-none} (attempt ${i}), retrying in $((i * 5))s..."
+            sleep $((i * 5))
+          done
 
           if [ -z "${LATEST}" ]; then
-            echo "::error::Failed to fetch upstream release info"
+            echo "::error::Failed to fetch upstream release info after retries"
             exit 1
           fi
 
@@ -51,6 +70,7 @@ jobs:
             python3 -c "import sys,json; print('yes' if json.load(sys.stdin).get('tag_name') else 'no')")
 
           FORCE="${{ inputs.force_build }}"
+          [ -z "${FORCE}" ] && FORCE="false"
 
           if [ "${IS_RELEASED}" = "yes" ] && [ "${FORCE}" != "true" ]; then
             echo "Release ${LATEST} already exists on this repository. Skipping build."

@@ -245,7 +245,10 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Check Upstream 是通过 workflow_call 调用本工作流的，其 event_name 为 schedule、
+    # ref 为 refs/heads/main；原来的条件只放过 tag/workflow_dispatch，导致定时构建的
+    # 三个 SPK 只留在 Actions artifacts 里（保留 5 天）而从不发布 Release。
+    if: ${{ !cancelled() && needs.build.result == 'success' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v')) }}
 
     permissions:
       contents: write
@@ -279,6 +282,12 @@ jobs:
           TAG_VERSION="${TAG_VERSION#v}"
           TAG_VERSION="${TAG_VERSION#.}"
           TAG_VERSION="v${TAG_VERSION}"
+
+          # 版本必须可解析，避免把 refs/heads/main 之类当作版本号发布出去
+          if ! printf '%s' "${TAG_VERSION#v}" | grep -Eq '^[0-9]+(\.[0-9]+)+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::无法确定发布版本（得到 '${TAG_VERSION}'），已中止发布"
+            exit 1
+          fi
 
           echo "tag=${TAG_VERSION}" >> $GITHUB_OUTPUT
           echo "Using release tag: ${TAG_VERSION}"
