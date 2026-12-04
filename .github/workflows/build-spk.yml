@@ -51,10 +51,47 @@ jobs:
         run: |
           VERSION_INPUT="${{ inputs.mediaplayer_version || github.event.inputs.mediaplayer_version }}"
           if [ -n "$VERSION_INPUT" ]; then
-            echo "version=$VERSION_INPUT" >> $GITHUB_OUTPUT
+            TAG_VERSION="$VERSION_INPUT"
           else
-            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            TAG_VERSION="${GITHUB_REF#refs/tags/}"
           fi
+
+          # Normalize user input: trim spaces, strip a leading "v", and tolerate typos
+          # such as "v.1.1.29" (a stray dot after the v produced 404 downloads).
+          TAG_VERSION="$(printf '%s' "$TAG_VERSION" | tr -d '[:space:]')"
+          TAG_VERSION="${TAG_VERSION#v}"
+          TAG_VERSION="${TAG_VERSION#.}"
+          TAG_VERSION="v${TAG_VERSION}"
+
+          # Fail fast on a malformed version instead of downloading a 404 URL.
+          if ! printf '%s' "${TAG_VERSION#v}" | grep -Eq '^[0-9]+(\.[0-9]+)+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Invalid version input '${VERSION_INPUT}' (normalized: '${TAG_VERSION}'). Expected something like v1.1.29."
+            exit 1
+          fi
+
+          echo "version=${TAG_VERSION}" >> $GITHUB_OUTPUT
+          echo "Using version: ${TAG_VERSION}"
+
+      - name: Verify upstream release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          if ! gh release view "${VERSION}" --repo "${MEDIAPLAYER_REPO}" \
+               --json assets --jq '.assets[].name' > /tmp/upstream-assets.txt 2>/tmp/upstream-err.txt; then
+            echo "::error::Upstream release ${VERSION} not found in ${MEDIAPLAYER_REPO}: $(cat /tmp/upstream-err.txt)"
+            exit 1
+          fi
+          echo "=== Assets in ${MEDIAPLAYER_REPO}@${VERSION} ==="
+          cat /tmp/upstream-assets.txt
+          MISSING=0
+          for asset in mediaplayer-linux-amd64.tar.gz mediaplayer-linux-arm64.tar.gz mediaplayer-linux-arm-armv7l.tar.gz; do
+            if ! grep -qx "${asset}" /tmp/upstream-assets.txt; then
+              echo "::error::Missing asset ${asset} in release ${VERSION}"
+              MISSING=1
+            fi
+          done
+          [ "${MISSING}" -eq 0 ] || exit 1
 
       - name: Download mediaplayer release
         run: |
@@ -232,10 +269,19 @@ jobs:
         run: |
           TAG_INPUT="${{ inputs.mediaplayer_version || github.event.inputs.mediaplayer_version }}"
           if [ -n "$TAG_INPUT" ]; then
-            echo "tag=$TAG_INPUT" >> $GITHUB_OUTPUT
+            TAG_VERSION="$TAG_INPUT"
           else
-            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            TAG_VERSION="${GITHUB_REF#refs/tags/}"
           fi
+
+          # Keep the release tag identical to the version used for downloads.
+          TAG_VERSION="$(printf '%s' "$TAG_VERSION" | tr -d '[:space:]')"
+          TAG_VERSION="${TAG_VERSION#v}"
+          TAG_VERSION="${TAG_VERSION#.}"
+          TAG_VERSION="v${TAG_VERSION}"
+
+          echo "tag=${TAG_VERSION}" >> $GITHUB_OUTPUT
+          echo "Using release tag: ${TAG_VERSION}"
 
       - name: Create Release with retry
         env:
